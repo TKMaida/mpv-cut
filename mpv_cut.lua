@@ -8,6 +8,8 @@ local settings = {
     key_mark_cut = "c",
     video_extension = "mp4",
     custom_output_path = "",
+    
+    pad_digits = 3,
 
     -- if you want faster cutting, leave this blank
     ffmpeg_custom_parameters = "",
@@ -17,7 +19,7 @@ local settings = {
         key_mark_cut = "shift+c",
 
         audio_target_bitrate = 128, -- kbps
-        video_target_file_size = 7.50,  -- mb, keeping this less than 8 since the process is not perfectly accurate.
+        video_target_file_size = 7.8,  -- mb, keeping this less than 8 since the process is not perfectly accurate.
         video_target_scale = "1280:-1" -- https://trac.ffmpeg.org/wiki/Scaling everthing after "scale=" will be considered, keep "original" for no changes to the scaling
     }
 }
@@ -26,6 +28,7 @@ local vars = {
     path = nil,
     filename = nil,
     only_filename = nil,
+    original_ext = nil,
 
     is_web_mark_pos = nil,
 
@@ -39,6 +42,32 @@ local vars = {
 -- #endregion
 
 -- #region utils
+
+function file_exists(name)
+   local f=io.open(name,"r")
+   if f~=nil then io.close(f) return true else return false end
+end
+
+function get_unique_filename(name)
+    if not file_exists(name) then return name end
+
+    local pad_digits = settings.pad_digits or 3
+    local increment = string.format("%%s_%%0%dd.%%s", pad_digits) -- ex) %s_%03d%s
+    local base, num, ext = name:match("^(.*)_(%d+)%.([^%.]+)$")
+                                                            
+    if not base then 
+
+        base, ext = name:match("^(.*)(%..+)$") -- base.ext
+        num = 0
+
+    else
+        num = tonumber(num)
+    end
+
+    local new_name = string.format(increment, base, num + 1, settings.video_extension)  
+    return get_unique_filename(new_name)
+end
+
 function str_split(input, separator)
     if not separator then
         separator = "%s"
@@ -135,7 +164,7 @@ function ffmpeg_cut(time_start, time_end, input_file, output_file)
             table.insert(ffmpeg_custom_arguments, substr)
         end
 
-        local arr_start = {"ffmpeg", "-async", "1", "-y", "-i", input_file}
+        local arr_start = {"ffmpeg", "-async", "1", "-i", input_file}
         for _, value in pairs(ffmpeg_custom_arguments) do
             table.insert(arr_start, value)
         end
@@ -155,7 +184,7 @@ function ffmpeg_cut(time_start, time_end, input_file, output_file)
         return true
     end
 
-    local status, stdout, stderr = exec_native({"ffmpeg", "-async", "1", "-y", "-ss", time_start, "-to", time_end, "-i", input_file, "-c:v", "copy", "-c:a", "aac", "-b:a", "320k", output_file})
+    local status, stdout, stderr = exec_native({"ffmpeg", "-async", "1", "-ss", time_start, "-to", time_end, "-i", input_file, "-c:v", "copy", "-c:a", "aac", "-b:a", "320k", output_file})
     if status > 0 then
         stderr = stderr:gsub("^%s*(.-)%s*$", "%1")
         log(msg.error, stderr, nil, stderr)
@@ -186,14 +215,14 @@ function ffmpeg_resize(input_file, output_file)
     end
 
     -- Double pass from https://trac.ffmpeg.org/wiki/Encode/H.264#twopass
-    local status, stdout, stderr = exec_native({"ffmpeg", "-async", "1", "-y", "-i", input_file, "-c:v", "libx264", vf, video_target_scale, "-b:v", formatted_target_bitrate, "-pass", "1", "-an", "-f", "rawvideo", "NUL"})
+    local status, stdout, stderr = exec_native({"ffmpeg", "-async", "1", "-i", input_file, "-c:v", "libx264", vf, video_target_scale, "-b:v", formatted_target_bitrate, "-pass", "1", "-an", "-f", "rawvideo", "NUL"})
     if status > 0 then
         stderr = stderr:gsub("^%s*(.-)%s*$", "%1")
         log(msg.error, stderr, nil, stderr)
         return false
     end
 
-    status, stdout, stderr = exec_native({"ffmpeg", "-async", "1", "-y", "-i", input_file, "-c:v", "libx264", vf, video_target_scale, "-b:v", formatted_target_bitrate, "-pass", "2", "-c:a", "aac", "-b:a", string.format("%sk", settings.web.audio_target_bitrate), output_file})
+    status, stdout, stderr = exec_native({"ffmpeg", "-async", "1", "-i", input_file, "-c:v", "libx264", vf, video_target_scale, "-b:v", formatted_target_bitrate, "-pass", "2", "-c:a", "aac", "-b:a", string.format("%sk", settings.web.audio_target_bitrate), output_file})
     if status > 0 then
         stderr = stderr:gsub("^%s*(.-)%s*$", "%1")
         log(msg.error, stderr, nil, stderr)
@@ -233,9 +262,9 @@ function mark_pos(is_web)
 
     local output_name = ""
     if string.len(settings.custom_output_path) > 0 then 
-	    output_name = string.format("%s\\%s cut.%s", settings.custom_output_path, vars.only_filename:gsub("%" .. string.format(".%s", settings.video_extension), ""), settings.video_extension)
+	    output_name = get_unique_filename(string.format("%s\\%s TRIM.%s", settings.custom_output_path, vars.only_filename, settings.video_extension))
     else 
-	    output_name = string.format("%s cut.%s", vars.only_filename:gsub("%" .. string.format(".%s", settings.video_extension), ""), settings.video_extension)
+	    output_name = get_unique_filename(string.format("%s TRIM.%s", vars.only_filename, settings.video_extension))
     end
 
     -- Cut
@@ -249,9 +278,9 @@ function mark_pos(is_web)
     if is_web then
 	    local output_name_resized = ""
 	    if string.len(settings.custom_output_path) > 0 then 
-		    output_name_resized = string.format("%s\\%s cutr.%s", settings.custom_output_path, vars.only_filename:gsub("%" .. string.format(".%s", settings.video_extension), ""), settings.video_extension)
+		    output_name_resized = get_unique_filename(string.format("%s\\%s TRIM_R.%s", settings.custom_output_path, vars.only_filename, settings.video_extension))
 	    else 
-		    output_name_resized = string.format("%s cutr.%s", vars.only_filename:gsub("%" .. string.format(".%s", settings.video_extension), ""), settings.video_extension)
+		    output_name_resized = get_unique_filename(string.format("%s TRIM_R.%s", vars.only_filename, settings.video_extension))
 	    end
 
         log(msg.info, "Encoding started, please do not close", 10)
@@ -298,14 +327,14 @@ end
 
 -- #region events
 mp.register_event("file-loaded", function()
-    local only_filename = mp.get_property("filename")
+    local only_filename, original_ext = mp.get_property("filename"):match("^(.*)%.([^%.]+)$") 
     local path = mp.get_property("path")
     local _, filename = utils.split_path(path)
 
     mp.set_property("keep-open", "always")
 
     -- Populate variables
-    vars.path, vars.filename, vars.only_filename = path, filename, only_filename
+    vars.path, vars.filename, vars.only_filename, vars.original_ext = path, filename, only_filename, original_ext
 end)
 
 mp.add_key_binding(settings.key_mark_cut, "mark_pos", mark_pos)
