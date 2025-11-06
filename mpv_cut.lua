@@ -53,10 +53,9 @@ function get_unique_filename(name)
 
     local pad_digits = settings.pad_digits or 3
     local increment = string.format("%%s_%%0%dd.%%s", pad_digits) -- ex) %s_%03d%s
-    local base, num, ext = name:match("^(.*)_(%d+)%.([^%.]+)$")
+    local base, num, ext = name:match("^(.*)_(%d+)%.([^%.]+)$") -- base_num.ext
                                                             
     if not base then 
-
         base, ext = name:match("^(.*)(%..+)$") -- base.ext
         num = 0
 
